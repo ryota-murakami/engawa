@@ -12,8 +12,8 @@ return [
     |
     */
     'simulation' => [
-        // Master switch checked by the engawa:tick command.
-        'enabled' => env('ENGAWA_SIM_ENABLED', true),
+        // Master switch checked by the scheduler registration and engawa:tick command.
+        'enabled' => (bool) env('ENGAWA_SIM_ENABLED', true),
 
         // How many persona accounts the bootstrap builds.
         'persona_target' => env('ENGAWA_SIM_PERSONAS', 1000),

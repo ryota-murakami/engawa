@@ -10,8 +10,11 @@ use App\Models\User;
 use App\Services\Simulation\PersonaMaker;
 use App\Services\Simulation\SimClock;
 use Carbon\CarbonImmutable;
+use Illuminate\Console\Scheduling\Schedule as ConsoleSchedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schedule;
 use Tests\TestCase;
 
 class SimulationTest extends TestCase
@@ -151,5 +154,63 @@ class SimulationTest extends TestCase
             'visited_on' => '2006-06-15',
         ]);
         $this->assertDatabaseMissing('footprints', ['visitor_id' => $staleVisitor->id]);
+    }
+
+    public function test_tick_runs_zero_database_queries_when_simulation_is_disabled(): void
+    {
+        // Arrange
+        Queue::fake();
+        config()->set('engawa.simulation.enabled', false);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        // Act
+        try {
+            $this->artisan('engawa:tick')->assertSuccessful();
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        // Assert
+        $this->assertSame([], $queries);
+    }
+
+    public function test_scheduler_disables_interruption_polling_and_omits_tick_when_disabled(): void
+    {
+        // Arrange
+        config()->set('engawa.simulation.enabled', false);
+        $schedule = new ConsoleSchedule;
+        Schedule::swap($schedule);
+
+        // Act
+        require base_path('routes/console.php');
+        $events = collect($schedule->events());
+
+        // Assert: pause/interrupt cache polling stays off for scale-to-zero databases.
+        $this->assertFalse(ConsoleSchedule::$pausable);
+        $this->assertFalse(ConsoleSchedule::$interruptible);
+
+        // Assert: only the daily footprint prune remains registered at 00:00 UTC.
+        $this->assertCount(1, $events);
+        $this->assertSame('social:prune-footprints', $events->first()->description);
+        $this->assertSame('0 0 * * *', $events->first()->expression);
+    }
+
+    public function test_scheduler_aligns_simulation_tick_with_daily_window_when_enabled(): void
+    {
+        // Arrange
+        config()->set('engawa.simulation.enabled', true);
+        $schedule = new ConsoleSchedule;
+        Schedule::swap($schedule);
+
+        // Act
+        require base_path('routes/console.php');
+        $events = collect($schedule->events());
+
+        // Assert: both tasks share the single 00:00 UTC wake window.
+        $this->assertCount(2, $events);
+        $this->assertSame(['social:prune-footprints', 'engawa:tick'], $events->pluck('description')->all());
+        $this->assertSame(['0 0 * * *', '0 0 * * *'], $events->pluck('expression')->all());
     }
 }

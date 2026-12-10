@@ -16,23 +16,33 @@ class SimClock
 {
     public const JST = 'Asia/Tokyo';
 
-    private CarbonImmutable $realStart;
-
-    private CarbonImmutable $realEnd;
-
-    private CarbonImmutable $simStart;
-
-    private CarbonImmutable $simEnd;
+    /** @var array{realStart: CarbonImmutable, realEnd: CarbonImmutable, simStart: CarbonImmutable, simEnd: CarbonImmutable}|null */
+    private ?array $bounds = null;
 
     public function __construct(
         private string $stateKey = 'clock',
-    ) {
+    ) {}
+
+    /**
+     * Load and cache the clock bounds on first use so resolving SimClock via DI
+     * does not query the database when the simulation is disabled.
+     *
+     * @return array{realStart: CarbonImmutable, realEnd: CarbonImmutable, simStart: CarbonImmutable, simEnd: CarbonImmutable}
+     */
+    private function bounds(): array
+    {
+        if ($this->bounds !== null) {
+            return $this->bounds;
+        }
+
         $epoch = $this->ensureEpoch();
 
-        $this->realStart = CarbonImmutable::parse($epoch['real_start']);
-        $this->realEnd = CarbonImmutable::parse($epoch['real_end']);
-        $this->simStart = CarbonImmutable::parse($epoch['sim_start']);
-        $this->simEnd = CarbonImmutable::parse($epoch['sim_end']);
+        return $this->bounds = [
+            'realStart' => CarbonImmutable::parse($epoch['real_start']),
+            'realEnd' => CarbonImmutable::parse($epoch['real_end']),
+            'simStart' => CarbonImmutable::parse($epoch['sim_start']),
+            'simEnd' => CarbonImmutable::parse($epoch['sim_end']),
+        ];
     }
 
     /**
@@ -60,13 +70,13 @@ class SimClock
 
     public function realEnd(): CarbonImmutable
     {
-        return $this->realEnd;
+        return $this->bounds()['realEnd'];
     }
 
     /** True once the real-time campaign window has passed. */
     public function ended(?CarbonImmutable $realNow = null): bool
     {
-        return ($realNow ?? CarbonImmutable::now())->gte($this->realEnd);
+        return ($realNow ?? CarbonImmutable::now())->gte($this->bounds()['realEnd']);
     }
 
     /** The current simulated instant (JST), clamped into the 2006 window. */
@@ -78,13 +88,14 @@ class SimClock
     /** Convert a real instant into the simulated 2006 timeline (JST). */
     public function at(CarbonImmutable $real): CarbonImmutable
     {
-        $realSeconds = max(1, $this->realStart->diffInSeconds($this->realEnd, false));
-        $simSeconds = $this->simStart->diffInSeconds($this->simEnd, false);
+        $bounds = $this->bounds();
+        $realSeconds = max(1, $bounds['realStart']->diffInSeconds($bounds['realEnd'], false));
+        $simSeconds = $bounds['simStart']->diffInSeconds($bounds['simEnd'], false);
 
-        $elapsed = $this->realStart->diffInSeconds($real, false);
+        $elapsed = $bounds['realStart']->diffInSeconds($real, false);
         $elapsed = max(0, min($elapsed, $realSeconds));
 
-        return $this->simStart->addSeconds((int) round($simSeconds * $elapsed / $realSeconds));
+        return $bounds['simStart']->addSeconds((int) round($simSeconds * $elapsed / $realSeconds));
     }
 
     /**
@@ -94,7 +105,8 @@ class SimClock
     public function recentAt(int $maxBackMinutes = 40): CarbonImmutable
     {
         $at = $this->now()->subMinutes(random_int(0, $maxBackMinutes));
+        $simStart = $this->bounds()['simStart'];
 
-        return $at->lt($this->simStart) ? $this->simStart : $at;
+        return $at->lt($simStart) ? $simStart : $at;
     }
 }

@@ -8,7 +8,7 @@ use Illuminate\Console\Command;
 /**
  * `engawa:tick` — one heartbeat of the 2006 mixi reenactment.
  *
- * Run by the Laravel scheduler every 5 minutes; each call grows the persona
+ * Run by the Laravel scheduler when `ENGAWA_SIM_ENABLED=true`; each call grows the persona
  * population and emits a small batch of sim-time-stamped social activity.
  * Safe to run manually (`php artisan engawa:tick`) for inspection.
  */
